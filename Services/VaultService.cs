@@ -612,6 +612,43 @@ namespace NoteDraw.Services
         }
 
         /// <summary>
+        /// Finds all 1-based line numbers containing <paramref name="tag"/> outside fenced code blocks.
+        /// </summary>
+        public static IReadOnlyList<int> FindTagLineNumbers(string? markdown, string tag)
+        {
+            var linesFound = new List<int>();
+            if (string.IsNullOrEmpty(markdown) || string.IsNullOrWhiteSpace(tag))
+                return linesFound;
+
+            string normalizedTarget = tag.StartsWith('#') ? tag : "#" + tag;
+            string[] lines = markdown.Replace("\r\n", "\n").Split('\n');
+            bool inFence = false;
+            for (int i = 0; i < lines.Length; i++)
+            {
+                string trimmed = lines[i].Trim();
+                if (trimmed.StartsWith("```", StringComparison.Ordinal) ||
+                    trimmed.StartsWith("~~~", StringComparison.Ordinal))
+                {
+                    inFence = !inFence;
+                    continue;
+                }
+                if (inFence)
+                    continue;
+
+                foreach (Match m in TagRegex.Matches(lines[i]))
+                {
+                    string candidate = "#" + m.Groups[1].Value;
+                    if (string.Equals(candidate, normalizedTarget, StringComparison.OrdinalIgnoreCase))
+                    {
+                        linesFound.Add(i + 1);
+                        break;
+                    }
+                }
+            }
+            return linesFound;
+        }
+
+        /// <summary>
         /// Extracts [[WikiLink]] target names from Markdown content.
         /// </summary>
         public static IReadOnlyList<string> ExtractWikiLinks(string? markdown)

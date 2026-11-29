@@ -13,6 +13,7 @@ using NoteDraw.Rendering;
 using NoteDraw.Rendering.Latex;
 using NoteDraw.Rendering.Markdown;
 using NoteDraw.Services;
+using NoteDraw.UI;
 
 namespace NoteDraw
 {
@@ -805,6 +806,174 @@ c & d
             // Verify gutter line numbers rendered for multi-line code blocks
             Assert(badges.Any(b => b == "1\n2"),
                 "Multi-line fenced code blocks must render aligned line numbers in the gutter.");
+        }
+
+        private static void TestOutlineJumpExpandsCollapsedSectionAndScrollsToHeading()
+        {
+            var preview = new MarkdownPreviewControl { Width = 640, Height = 260 };
+            var lines = new List<string> { "# Section One" };
+            for (int i = 0; i < 60; i++)
+                lines.Add($"Filler line {i + 1} for scroll offset testing.");
+            int targetLineZeroBased = lines.Count;
+            lines.Add("## Target Subsection");
+            lines.Add("Target body line.");
+
+            preview.RenderMarkdown(string.Join("\n", lines));
+            preview.TogglePreviewHeadingFold(0);
+            Assert(preview.CollapsedHeadingLines.Contains(0),
+                "Heading section 0 should be collapsed before Outline jump.");
+
+            var host = new Window
+            {
+                Width = 640,
+                Height = 260,
+                Content = new Border
+                {
+                    Width = 640,
+                    Height = 260,
+                    HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left,
+                    VerticalAlignment = Avalonia.Layout.VerticalAlignment.Top,
+                    Child = preview
+                }
+            };
+            host.Measure(new Size(640, 260));
+            host.Arrange(new Rect(0, 0, 640, 260));
+            using (var rtb = new RenderTargetBitmap(new PixelSize(640, 260), new Vector(96, 96)))
+                rtb.Render(host);
+            host.Measure(new Size(640, 260));
+            host.Arrange(new Rect(0, 0, 640, 260));
+
+            preview.ActivateSegmentAtLine(targetLineZeroBased, caretAtAbsoluteStart: true, scrollIntoView: true);
+            host.UpdateLayout();
+            using (var rtb2 = new RenderTargetBitmap(new PixelSize(640, 260), new Vector(96, 96)))
+                rtb2.Render(host);
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs(Avalonia.Threading.DispatcherPriority.ContextIdle);
+            host.UpdateLayout();
+
+            Assert(!preview.CollapsedHeadingLines.Contains(0),
+                "Outline jump with scrollIntoView=true must expand enclosing collapsed heading section.");
+            Assert(preview.ActiveCursorLineZeroBased == targetLineZeroBased,
+                $"Active cursor must move to Target Subsection ({targetLineZeroBased}), got {preview.ActiveCursorLineZeroBased}.");
+            Assert(preview.ScrollOffset.Y > 0,
+                $"Outline jump must scroll ScrollViewer down to the off-screen heading, got Y={preview.ScrollOffset.Y}.");
+        }
+
+        private static void TestOutlineTagClickJumpsToTagLineInDocument()
+        {
+            string md = string.Join("\n",
+                "# Tagged Note",
+                "First #physics occurrence here.",
+                "```bash",
+                "#physics inside code block must be ignored",
+                "```",
+                "Second #physics occurrence on line 6.");
+
+            var lines = VaultService.FindTagLineNumbers(md, "#physics");
+            Assert(lines.Count == 2 && lines[0] == 2 && lines[1] == 6,
+                $"FindTagLineNumbers must return lines [2, 6], got [{string.Join(", ", lines)}].");
+
+            var jumpedLines = new List<int>();
+            string? filteredTag = null;
+            var hostCallbacks = new WorkspaceHostCallbacks
+            {
+                GetCurrentVaultPath = () => Path.GetTempPath(),
+                GetActiveDocumentFilePath = () => null,
+                GetVaultEntries = _ => Array.Empty<VaultEntry>(),
+                GetAutoSaveEnabled = () => false,
+                GetHasUnsavedDocuments = () => false,
+                GetCurrentPalette = ThemePalette.CreateClassicDark,
+                GetIsDarkTheme = () => true,
+                IsViewVisible = _ => true,
+                OpenFileInTab = _ => { },
+                JumpEditorToLine = ln => jumpedLines.Add(ln),
+                InsertLatexSnippet = _ => { },
+                InsertUtilitySnippet = _ => { },
+                OpenView = _ => { },
+                CloseView = _ => { },
+                ToggleWorkspaceView = _ => { },
+                ResetAllViews = () => { },
+                SetUnifiedWindowMode = _ => { },
+                OpenVaultFolder = () => { },
+                SaveActiveTab = () => { },
+                SaveAllDirtyTabs = () => { },
+                RequestCloseWindow = () => { },
+                PerformUndo = () => { },
+                PerformRedo = () => { },
+                PerformDrawingUndo = () => { },
+                PerformDrawingRedo = () => { },
+                InsertCanvasInDocument = () => { },
+                InsertCodeBlock = () => { },
+                PasteImageWithPicker = () => { },
+                ToggleAutoSave = () => { },
+                ToggleTheme = () => { },
+                OpenDarkThemeConfig = () => { },
+                OpenLightThemeConfig = () => { },
+                LoadCustomThemeFile = () => { },
+                ExportActiveDrawing = _ => { },
+                CloseOpenTabsMatchingPath = _ => { },
+                RemapOpenTabsAfterMove = _ => { },
+                RefreshTabStrip = () => { },
+                RefreshStatusBar = () => { },
+                BeginVaultImageDrag = (_, _) => { },
+                ApplyUnsavedExitDecision = (_, _) => { },
+                OnGitStatusUpdated = null
+            };
+            var vault = new VaultService(Path.Combine(Path.GetTempPath(), "NoteDrawTagNav_" + Guid.NewGuid().ToString("N")), seedSampleIfEmpty: false);
+            var assets = new DocumentAssetService();
+            var mediator = new WorkspaceMediator(hostCallbacks);
+            var topBar = new NoteDraw.UI.Panels.TopBarPanel(mediator);
+            var ribbonBar = new NoteDraw.UI.Panels.RibbonBarPanel(mediator);
+            var vaultPanel = new NoteDraw.UI.Panels.VaultExplorerPanel(mediator, vault, assets);
+            var outlinePanel = new NoteDraw.UI.Panels.OutlineAndTagsPanel(mediator);
+            var statusBar = new NoteDraw.UI.Panels.StatusBarPanel(mediator);
+            var latexPanel = new NoteDraw.UI.Panels.LiveLatexPreviewPanel(mediator);
+            mediator.RegisterChromeAndVault(topBar, ribbonBar, vaultPanel);
+            mediator.RegisterPanels(statusBar, outlinePanel, latexPanel);
+
+            outlinePanel.Refresh(md);
+            var tagBtn = FindButtonByText(outlinePanel, "#physics");
+            Assert(tagBtn is not null, "OutlineAndTagsPanel must render a button for #physics.");
+
+            tagBtn!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, tagBtn));
+            tagBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, tagBtn));
+            filteredTag = vaultPanel.SearchFilterText;
+
+            Assert(filteredTag == "physics",
+                $"Clicking #physics tag button must still filter Vault Explorer, got '{filteredTag}'.");
+            Assert(jumpedLines.Count == 2 && jumpedLines[0] == 2 && jumpedLines[1] == 6,
+                $"Repeated clicks on #physics must cycle through lines [2, 6], got [{string.Join(", ", jumpedLines)}].");
+
+            DeleteDirectorySafe(vault.VaultPath);
+        }
+
+        private static void TestInlineLatexBaselineAlignmentWithSurroundingText()
+        {
+            var preview = new MarkdownPreviewControl();
+            preview.RenderMarkdown("Value $v_1$ and $\\frac{a}{b}$ in line.");
+
+            var containers = CollectControlTypes<SelectableTextBlock>(preview.RootPanel)
+                .Where(tb => tb.Inlines is not null)
+                .SelectMany(tb => tb.Inlines!.OfType<Avalonia.Controls.Documents.InlineUIContainer>())
+                .Where(c => c.Child is LatexMathControl)
+                .ToList();
+
+            Assert(containers.Count == 2, $"Expected 2 inline LatexMathControl containers, got {containers.Count}.");
+            foreach (var container in containers)
+            {
+                Assert(container.BaselineAlignment == BaselineAlignment.Baseline,
+                    $"Inline math container must use BaselineAlignment.Baseline, got {container.BaselineAlignment}.");
+
+                var mathCtrl = (LatexMathControl)container.Child!;
+                Assert(mathCtrl.AlignToInlineBaseline, "Inline LatexMathControl must enable AlignToInlineBaseline.");
+
+                mathCtrl.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                double expectedDesiredHeight = Math.Max(0, (mathCtrl.MathHeight + 2.0) - mathCtrl.InlineBaselineDrop);
+                Assert(mathCtrl.MathDescent > 0 && mathCtrl.Margin.Bottom < 0,
+                    $"Subscript/fraction expression '{mathCtrl.LatexSource}' must apply negative bottom margin to align its math baseline (descent={mathCtrl.MathDescent}, marginBottom={mathCtrl.Margin.Bottom}).");
+                Assert(Math.Abs(mathCtrl.DesiredSize.Height - expectedDesiredHeight) <= 1.5 &&
+                       mathCtrl.DesiredSize.Height < mathCtrl.MathHeight + 1.5,
+                    $"DesiredSize.Height ({mathCtrl.DesiredSize.Height}) must match layout-rounded 1px + MathBaseline ({expectedDesiredHeight}) and stay below full height ({mathCtrl.MathHeight + 2.0}).");
+            }
         }
     }
 }

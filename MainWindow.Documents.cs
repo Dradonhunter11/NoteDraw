@@ -504,7 +504,7 @@ namespace NoteDraw
             if (!_showRawSourceInUnifiedWindow && _activeTab is { IsDrawing: false })
             {
                 _viewState.OpenView(WorkspaceViewKind.PreviewPane);
-                _markdownPreview.ActivateSegmentAtLine(Math.Max(0, oneBasedLine - 1), caretAtAbsoluteStart: true);
+                _markdownPreview.ActivateSegmentAtLine(Math.Max(0, oneBasedLine - 1), caretAtAbsoluteStart: true, scrollIntoView: true);
                 UpdateStatusBar();
                 return;
             }
@@ -515,6 +515,8 @@ namespace NoteDraw
             int offset = GetOffsetForLine(text, oneBasedLine);
             _editorTextBox.Focus();
             _editorTextBox.CaretIndex = offset;
+            _editorTextBox.SelectionStart = offset;
+            _editorTextBox.SelectionEnd = offset;
             NotifyLiveLatexCursor();
             UpdateStatusBar();
         }

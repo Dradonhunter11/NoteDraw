@@ -24,13 +24,16 @@ namespace NoteDraw.Rendering.Latex
         public static readonly StyledProperty<IBrush?> ForegroundProperty =
             AvaloniaProperty.Register<LatexMathControl, IBrush?>(nameof(Foreground), Brushes.White);
 
+        public static readonly StyledProperty<bool> AlignToInlineBaselineProperty =
+            AvaloniaProperty.Register<LatexMathControl, bool>(nameof(AlignToInlineBaseline), false);
+
         private LatexParseResult _parseResult = new(SequenceNode.Empty, Array.Empty<string>());
         private MathBox _measuredBox = MathBox.Empty;
 
         static LatexMathControl()
         {
-            AffectsMeasure<LatexMathControl>(LatexSourceProperty, FontSizeProperty, IsDisplayModeProperty);
-            AffectsRender<LatexMathControl>(LatexSourceProperty, FontSizeProperty, IsDisplayModeProperty, ForegroundProperty);
+            AffectsMeasure<LatexMathControl>(LatexSourceProperty, FontSizeProperty, IsDisplayModeProperty, AlignToInlineBaselineProperty);
+            AffectsRender<LatexMathControl>(LatexSourceProperty, FontSizeProperty, IsDisplayModeProperty, ForegroundProperty, AlignToInlineBaselineProperty);
         }
 
         public string LatexSource
@@ -58,6 +61,21 @@ namespace NoteDraw.Rendering.Latex
         }
 
         /// <summary>
+        /// When true, uses compact inline padding and adjusts bottom margin so
+        /// <see cref="MathBaseline"/> aligns directly with surrounding <see cref="TextBlock"/> text baselines.
+        /// </summary>
+        public bool AlignToInlineBaseline
+        {
+            get => GetValue(AlignToInlineBaselineProperty);
+            set => SetValue(AlignToInlineBaselineProperty, value);
+        }
+
+        public double MathBaseline => _measuredBox.Baseline;
+        public double MathHeight => _measuredBox.Height;
+        public double MathDescent => Math.Max(0, _measuredBox.Height - _measuredBox.Baseline);
+        public double InlineBaselineDrop => AlignToInlineBaseline ? MathDescent + 1.0 : 0.0;
+
+        /// <summary>
         /// Non-blocking parse diagnostics (e.g. unclosed braces while typing).
         /// </summary>
         public string DiagnosticsText => _parseResult.Diagnostics.Count == 0
@@ -74,7 +92,8 @@ namespace NoteDraw.Rendering.Latex
             if (change.Property == LatexSourceProperty ||
                 change.Property == FontSizeProperty ||
                 change.Property == IsDisplayModeProperty ||
-                change.Property == ForegroundProperty)
+                change.Property == ForegroundProperty ||
+                change.Property == AlignToInlineBaselineProperty)
             {
                 RebuildLayout();
             }
@@ -85,7 +104,20 @@ namespace NoteDraw.Rendering.Latex
             var brush = Foreground ?? Brushes.White;
             _parseResult = LatexParser.Parse(LatexSource, IsDisplayMode);
             _measuredBox = LatexMathRenderer.Measure(_parseResult.Root, FontSize, brush, IsDisplayMode);
+            SyncInlineBaselineMargin();
             ParsedChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        private void SyncInlineBaselineMargin()
+        {
+            double targetBottom = AlignToInlineBaseline ? -InlineBaselineDrop : 0.0;
+            if (Math.Abs(Margin.Bottom - targetBottom) > 0.01 ||
+                Margin.Left != 0 ||
+                Margin.Top != 0 ||
+                Margin.Right != 0)
+            {
+                Margin = new Thickness(0, 0, 0, targetBottom);
+            }
         }
 
         protected override Size MeasureOverride(Size availableSize)
@@ -93,7 +125,10 @@ namespace NoteDraw.Rendering.Latex
             var brush = Foreground ?? Brushes.White;
             _parseResult = LatexParser.Parse(LatexSource, IsDisplayMode);
             _measuredBox = LatexMathRenderer.Measure(_parseResult.Root, FontSize, brush, IsDisplayMode);
-            return new Size(_measuredBox.Width + 12, _measuredBox.Height + 10);
+            SyncInlineBaselineMargin();
+            return AlignToInlineBaseline
+                ? new Size(_measuredBox.Width + 4, _measuredBox.Height + 2)
+                : new Size(_measuredBox.Width + 12, _measuredBox.Height + 10);
         }
 
         public override void Render(DrawingContext context)
@@ -102,6 +137,12 @@ namespace NoteDraw.Rendering.Latex
             var brush = Foreground ?? Brushes.White;
             _parseResult = LatexParser.Parse(LatexSource, IsDisplayMode);
             _measuredBox = LatexMathRenderer.Measure(_parseResult.Root, FontSize, brush, IsDisplayMode);
+
+            if (AlignToInlineBaseline)
+            {
+                _measuredBox.Draw(context, new Point(2.0, 1.0));
+                return;
+            }
 
             double x = IsDisplayMode ? Math.Max(6, (Bounds.Width - _measuredBox.Width) / 2.0) : 4.0;
             double y = Math.Max(4, (Bounds.Height - _measuredBox.Height) / 2.0);

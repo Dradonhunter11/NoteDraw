@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -13,6 +14,7 @@ namespace NoteDraw.UI.Panels
         private readonly IWorkspaceMediator _mediator;
         private readonly StackPanel _outlineStack = new();
         private readonly WrapPanel _tagsWrap = new();
+        private readonly Dictionary<string, int> _tagCycleIndices = new(StringComparer.OrdinalIgnoreCase);
         private ThemePalette _currentPalette = ThemePalette.CreateClassicDark();
         private bool _isDarkTheme = true;
         private string _lastMarkdown = string.Empty;
@@ -30,6 +32,7 @@ namespace NoteDraw.UI.Panels
         public void Refresh(string markdown)
         {
             _lastMarkdown = markdown ?? string.Empty;
+            _tagCycleIndices.Clear();
             PopulateOutline(_lastMarkdown);
             PopulateTags(_lastMarkdown);
         }
@@ -126,9 +129,22 @@ namespace NoteDraw.UI.Panels
                     Background = tagBg,
                     Foreground = tagFg
                 };
-                tagBtn.Click += (_, _) => _mediator.FilterVaultByTag(captured);
+                tagBtn.Click += (_, _) => NavigateToTag(captured);
                 _tagsWrap.Children.Add(tagBtn);
             }
+        }
+
+        private void NavigateToTag(string tag)
+        {
+            _mediator.FilterVaultByTag(tag);
+
+            var tagLines = VaultService.FindTagLineNumbers(_lastMarkdown, tag);
+            if (tagLines.Count == 0)
+                return;
+
+            int index = _tagCycleIndices.TryGetValue(tag, out int nextIdx) ? nextIdx % tagLines.Count : 0;
+            _tagCycleIndices[tag] = (index + 1) % tagLines.Count;
+            _mediator.JumpEditorToLine(tagLines[index]);
         }
     }
 }

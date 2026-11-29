@@ -93,7 +93,10 @@ namespace NoteDraw
                 ("WorkspaceMediator: broadcasts status bar snapshots and Git status to colleagues", TestWorkspaceMediatorStatusAndGitBroadcast),
                 ("WorkspaceMediator: manages overlay lifecycle and Escape dismissal priority", TestWorkspaceMediatorOverlayLifecycleAndEscape),
                 ("WorkspaceMediator: coordinates VaultExplorer filtering, vault label & Git ribbon updates", TestWorkspaceMediatorVaultAndRibbonCoordination),
-                ("WorkspaceMediator: synchronizes TopBar undo/redo, auto-save menu & RibbonBar tabs", TestWorkspaceMediatorTopBarAndRibbonControls)
+                ("WorkspaceMediator: synchronizes TopBar undo/redo, auto-save menu & RibbonBar tabs", TestWorkspaceMediatorTopBarAndRibbonControls),
+                ("MarkdownPreviewControl: Outline jump expands collapsed section and scrolls to heading", TestOutlineJumpExpandsCollapsedSectionAndScrollsToHeading),
+                ("OutlineAndTagsPanel & VaultService: tag click filters vault and cycles to tag lines", TestOutlineTagClickJumpsToTagLineInDocument),
+                ("LatexMathControl & MarkdownPreviewControl: inline LaTeX aligns math baseline with surrounding text", TestInlineLatexBaselineAlignmentWithSurroundingText)
             };
 
             int passed = 0;

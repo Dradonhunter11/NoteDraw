@@ -553,12 +553,13 @@ namespace NoteDraw.Rendering.Markdown
                     var mathCtrl = new LatexMathControl
                     {
                         LatexSource = math.Content.ToString(),
-                        FontSize = Math.Max(14, fontSize + 1),
+                        FontSize = Math.Max(12, fontSize),
                         IsDisplayMode = math.DelimiterCount == 2,
+                        AlignToInlineBaseline = true,
                         Foreground = TextBrush(),
-                        VerticalAlignment = VerticalAlignment.Center
+                        VerticalAlignment = VerticalAlignment.Bottom
                     };
-                    inlines.Add(new InlineUIContainer(mathCtrl) { BaselineAlignment = BaselineAlignment.Center });
+                    inlines.Add(new InlineUIContainer(mathCtrl) { BaselineAlignment = BaselineAlignment.Baseline });
                     break;
                 }
 

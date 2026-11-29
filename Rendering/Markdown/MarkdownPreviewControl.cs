@@ -76,6 +76,7 @@ namespace NoteDraw.Rendering.Markdown
         private bool _activePictureCursorIsBefore;
         private Vector? _pendingScrollOffsetRestore;
         private bool _isApplyingScrollRestore;
+        private bool _pendingScrollToActiveSegment;
         private int _scrollRestoreVersion;
         private bool _recoverEditorFocusOnPointerRelease;
 
@@ -230,13 +231,21 @@ namespace NoteDraw.Rendering.Markdown
             RestoreScrollOffsetIfChanged(preservedOffset);
         }
 
-        private void ApplyScheduledScrollAndFocus(int version)
+        private void ApplyScheduledScrollAndFocus(int version, int? scrollToSegmentStartLine = null)
         {
             if (_scrollRestoreVersion != version)
                 return;
 
-            if (_pendingScrollOffsetRestore is { } target)
+            if (scrollToSegmentStartLine.HasValue)
+            {
+                Vector recalculated = ComputeScrollOffsetForLine(scrollToSegmentStartLine.Value, _scrollViewer.Offset.X);
+                _pendingScrollOffsetRestore = recalculated;
+                RestoreScrollOffsetIfChanged(recalculated);
+            }
+            else if (_pendingScrollOffsetRestore is { } target)
+            {
                 RestoreScrollOffsetIfChanged(target);
+            }
 
             FocusActiveEditorTextBox();
         }
@@ -359,7 +368,8 @@ namespace NoteDraw.Rendering.Markdown
             int? targetColumn = null,
             bool fromTop = true,
             bool caretAtAbsoluteStart = false,
-            bool caretAtAbsoluteEnd = false)
+            bool caretAtAbsoluteEnd = false,
+            bool scrollIntoView = false)
         {
             var segments = _lastSegments.Count > 0
                 ? _lastSegments
@@ -373,8 +383,19 @@ namespace NoteDraw.Rendering.Markdown
             {
                 _activeSegmentStartLine = 0;
                 _pendingCaretOffset = 0;
+                _pendingScrollToActiveSegment = scrollIntoView;
                 RenderMarkdown(_markdown);
                 return;
+            }
+
+            if (scrollIntoView)
+            {
+                var expandedParents = _collapsedPreviewHeadingLines
+                    .Where(h => target.StartLine > h && target.StartLine <= FindSectionEndLine(segments, h))
+                    .ToList();
+                foreach (int h in expandedParents)
+                    _collapsedPreviewHeadingLines.Remove(h);
+                _pendingScrollToActiveSegment = true;
             }
 
             _activeSegmentStartLine = target.StartLine;
@@ -467,8 +488,10 @@ namespace NoteDraw.Rendering.Markdown
 
         public void RenderMarkdown(string? markdown)
         {
+            bool scrollToActive = _pendingScrollToActiveSegment;
+            _pendingScrollToActiveSegment = false;
             Vector savedScrollOffset = _scrollViewer.Offset;
-            bool preserveScroll = _activeSegmentStartLine >= 0 || savedScrollOffset.Y > 0 || savedScrollOffset.X > 0;
+            bool preserveScroll = !scrollToActive && (_activeSegmentStartLine >= 0 || savedScrollOffset.Y > 0 || savedScrollOffset.X > 0);
             int restoreVersion = ++_scrollRestoreVersion;
             if (preserveScroll)
                 _pendingScrollOffsetRestore = savedScrollOffset;
@@ -604,26 +627,45 @@ namespace NoteDraw.Rendering.Markdown
                 }
             }
 
-            if (preserveScroll)
+            if (preserveScroll || scrollToActive)
             {
                 double measureWidth = _scrollViewer.Bounds.Width > 0
                     ? _scrollViewer.Bounds.Width
                     : (_scrollViewer.Viewport.Width > 0 ? _scrollViewer.Viewport.Width : Bounds.Width);
-                if (measureWidth > 0)
-                    _rootStack.Measure(new Size(measureWidth, double.PositiveInfinity));
 
                 if (_scrollViewer.Bounds.Width > 0 && _scrollViewer.Bounds.Height > 0)
                 {
+                    InvalidateVisualChainUpTo(_rootStack, _scrollViewer);
                     _scrollViewer.Measure(_scrollViewer.Bounds.Size);
                     _scrollViewer.Arrange(new Rect(_scrollViewer.Bounds.Size));
                 }
+                else if (measureWidth > 0)
+                {
+                    _rootStack.Measure(new Size(measureWidth, double.PositiveInfinity));
+                }
 
-                RestoreScrollOffsetIfChanged(savedScrollOffset);
-                FocusActiveEditorTextBox();
+                if (scrollToActive && _activeSegmentStartLine >= 0)
+                {
+                    Vector targetOffset = ComputeScrollOffsetForLine(_activeSegmentStartLine, savedScrollOffset.X);
+                    _pendingScrollOffsetRestore = targetOffset;
+                    RestoreScrollOffsetIfChanged(targetOffset);
+                    FocusActiveEditorTextBox();
 
-                Dispatcher.UIThread.Post(() => ApplyScheduledScrollAndFocus(restoreVersion), DispatcherPriority.Loaded);
-                Dispatcher.UIThread.Post(() => ApplyScheduledScrollAndFocus(restoreVersion), DispatcherPriority.Default);
-                Dispatcher.UIThread.Post(() => ApplyScheduledScrollAndFocus(restoreVersion), DispatcherPriority.Input);
+                    int targetLineForLayout = _activeSegmentStartLine;
+                    Dispatcher.UIThread.Post(() => ApplyScheduledScrollAndFocus(restoreVersion, targetLineForLayout), DispatcherPriority.Loaded);
+                    Dispatcher.UIThread.Post(() => ApplyScheduledScrollAndFocus(restoreVersion, targetLineForLayout), DispatcherPriority.Default);
+                    Dispatcher.UIThread.Post(() => ApplyScheduledScrollAndFocus(restoreVersion, targetLineForLayout), DispatcherPriority.Input);
+                }
+                else
+                {
+                    RestoreScrollOffsetIfChanged(savedScrollOffset);
+                    FocusActiveEditorTextBox();
+
+                    Dispatcher.UIThread.Post(() => ApplyScheduledScrollAndFocus(restoreVersion), DispatcherPriority.Loaded);
+                    Dispatcher.UIThread.Post(() => ApplyScheduledScrollAndFocus(restoreVersion), DispatcherPriority.Default);
+                    Dispatcher.UIThread.Post(() => ApplyScheduledScrollAndFocus(restoreVersion), DispatcherPriority.Input);
+                }
+
                 Dispatcher.UIThread.Post(() =>
                 {
                     if (_scrollRestoreVersion != restoreVersion)
@@ -633,6 +675,50 @@ namespace NoteDraw.Rendering.Markdown
                     _pendingScrollOffsetRestore = null;
                 }, DispatcherPriority.ContextIdle);
             }
+        }
+
+        private static void InvalidateVisualChainUpTo(Control start, Control ancestorStop)
+        {
+            Visual? cur = start;
+            while (cur is not null)
+            {
+                if (cur is Layoutable layoutable)
+                {
+                    layoutable.InvalidateMeasure();
+                    layoutable.InvalidateArrange();
+                }
+                if (ReferenceEquals(cur, ancestorStop))
+                    break;
+                cur = cur.GetVisualParent();
+            }
+        }
+
+        private Vector ComputeScrollOffsetForLine(int startLineZeroBased, double scrollX)
+        {
+            double accumulatedY = _rootStack.Margin.Top;
+            double targetY = accumulatedY;
+
+            foreach (var (visual, startLine, endLine) in _renderedSegmentVisuals)
+            {
+                if (startLineZeroBased >= startLine && startLineZeroBased <= endLine)
+                {
+                    targetY = (visual.Bounds.Height > 0 || visual.Bounds.Top > 0)
+                        ? visual.Bounds.Top + _rootStack.Margin.Top
+                        : accumulatedY;
+                    break;
+                }
+
+                double height = visual.Bounds.Height > 0 ? visual.Bounds.Height : visual.DesiredSize.Height;
+                accumulatedY += height + _rootStack.Spacing;
+            }
+
+            double targetScrollY = Math.Max(0, targetY - 24.0);
+            if (_scrollViewer.Viewport.Height > 0 && _scrollViewer.Extent.Height > _scrollViewer.Viewport.Height)
+            {
+                double maxY = _scrollViewer.Extent.Height - _scrollViewer.Viewport.Height;
+                targetScrollY = Math.Min(targetScrollY, maxY);
+            }
+            return new Vector(scrollX, targetScrollY);
         }
 
         public int GetDocumentLineAtPoint(Point pointInPreview)
